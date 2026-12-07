@@ -15,3 +15,9 @@
 使用 Godot 4.7.2 .NET 打开 `project.godot`，按 F6 运行当前场景或 F5 运行项目。C# 目标为 .NET 8，Windows x64 发布使用项目自带的 Windows Desktop 预设。
 
 已导出时，可以直接启动 `Build/Windows/MosswaterVale.exe`。移动到其他 Windows 电脑时，完整解压便携压缩包。
+
+## 开源许可证
+
+本项目的原创程序代码采用 [GNU 通用公共许可证第 3 版](LICENSE)，仅适用第 3 版，SPDX 标识为 `GPL-3.0-only`。
+
+第三方组件和资源继续适用各自的许可证。
