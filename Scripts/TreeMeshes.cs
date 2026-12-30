@@ -11,6 +11,7 @@ namespace Mosswater
         };
         private readonly ShaderMaterial _needles = Foliage("SpruceBough", 0.85f);
         private readonly ShaderMaterial _birch = Foliage("BirchBranch", 1.0f);
+        private readonly ShaderMaterial _maple = Foliage("BirchBranch", 1.0f, true);
 
         public Mesh MakeConifer(bool spruce)
         {
@@ -98,6 +99,72 @@ namespace Mosswater
             return Combine(timber.Finish(_bark), leaves.Finish(_birch));
         }
 
+        public Mesh MakeBroadleaf(bool willow, bool maple)
+        {
+            var timber = new MeshBuilder();
+            var leaves = new MeshBuilder();
+            Color bark = new(willow ? "786856" : "634b38");
+            Vector3 fork = new(0.48f, willow ? 2.45f : 3.8f, 0.18f);
+            timber.Tube(Vector3.Down * 0.7f, fork, 0.55f, 0.37f, bark);
+            timber.Tube(new Vector3(0.28f, 1.85f, 0.10f), ValleyPlants.Perch,
+                0.15f, 0.048f, bark);
+            for (int i = 0; i < 16; i++)
+            {
+                float f = i / 16f;
+                float angle = i * 2.39996f;
+                Vector3 radial = new(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                Vector3 side = radial.Cross(Vector3.Up);
+                float reach = (willow ? 4.1f : 4.6f) * Mathf.Sqrt(1f - f);
+                float rise = 1.5f + f * (maple ? 7.4f : 5.1f);
+                Vector3 joint = fork + radial * reach * 0.44f + Vector3.Up * rise * 0.69f;
+                Vector3 tip = fork + radial * reach + Vector3.Up * rise;
+                timber.Tube(fork, joint, 0.17f, 0.10f, bark);
+                timber.Tube(joint, tip, 0.105f, 0.045f, bark);
+                if (i < 6)
+                {
+                    timber.Tube(Vector3.Up * 0.64f, radial * 1.28f - Vector3.Up * 0.24f,
+                        0.24f, 0.055f, bark);
+                }
+                for (int twig = 0; twig < 9; twig++)
+                {
+                    float turn = twig * 2.39996f;
+                    Vector3 fan = radial * Mathf.Cos(turn) + side * Mathf.Sin(turn);
+                    Vector3 root = joint.Lerp(tip, _random.RandfRange(0.32f, 1f));
+                    Vector3 end = root + fan * _random.RandfRange(1.2f, 2.35f)
+                        + Vector3.Up * _random.RandfRange(0.36f, 1.92f);
+                    Color tint = willow ? new Color(0.83f, 1f, 0.77f) : new Color(0.82f, 0.86f, 0.62f);
+                    tint *= _random.RandfRange(0.68f, 1.09f);
+                    Fan(leaves, root, end, 1.22f, _random.RandfRange(-1.2f, 1.2f), tint);
+                    if (willow && twig % 2 == 0)
+                    {
+                        Vector3 tail = end + radial * 0.37f - Vector3.Up * _random.RandfRange(2.3f, 4.6f);
+                        Fan(leaves, end, tail, 0.61f, turn, tint);
+                    }
+                }
+            }
+            return Combine(timber.Finish(_bark), leaves.Finish(maple ? _maple : _birch));
+        }
+
+        // 远景只保留树干和分层树冠，按同一批实例的位置切换。
+        public Mesh MakeDistant(bool conifer, bool maple)
+        {
+            var timber = new MeshBuilder();
+            var leaves = new MeshBuilder();
+            float height = conifer ? 15.5f : 12f;
+            timber.Tube(Vector3.Down * 0.6f, Vector3.Up * height, 0.34f, 0.04f, new Color("594736"));
+            for (int i = 0; i < 15; i++)
+            {
+                float angle = i * 2.39996f;
+                float t = i / 15f;
+                Vector3 radial = new(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                float reach = conifer ? 3.9f - t * 3.2f : 4.35f - t * 1.7f;
+                Vector3 root = Vector3.Up * Mathf.Lerp(2.6f, height - 2.6f, t);
+                Fan(leaves, root, root + radial * reach + Vector3.Up * 3.3f,
+                    reach * 0.91f, i % 2 == 0 ? 0.56f : -0.56f, new Color("d6dfc2"));
+            }
+            return Combine(timber.Finish(_bark), leaves.Finish(conifer ? _needles : maple ? _maple : _birch));
+        }
+
         private static void Fan(MeshBuilder leaves, Vector3 root, Vector3 tip, float width,
             float roll, Color color)
         {
@@ -116,11 +183,12 @@ namespace Mosswater
             return combined;
         }
 
-        private static ShaderMaterial Foliage(string name, float brightness)
+        private static ShaderMaterial Foliage(string name, float brightness, bool autumn = false)
         {
             var material = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Foliage.gdshader") };
             material.SetShaderParameter("foliage_texture", GD.Load<Texture2D>($"res://Assets/{name}.png"));
             material.SetShaderParameter("brightness", brightness);
+            material.SetShaderParameter("autumn", autumn);
             return material;
         }
     }

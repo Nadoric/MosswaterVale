@@ -5,12 +5,30 @@ namespace Mosswater
     public partial class Valley : Node3D
     {
         private static readonly string[] Compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        internal readonly record struct Stop(string Name, Vector2 Target, Vector2 Offset, float Pitch);
+
+        internal static readonly Stop[] Stops =
+        [
+            new("Village", Settlements.Village, new Vector2(9f, 14f), 0.07f),
+            new("Falls", Waterfall.Impact, new Vector2(-19f, 23f), 0.24f),
+            new("Beach", Settlements.Pier, new Vector2(-11f, 12f), -0.09f),
+            new("North Lodge", Settlements.North, new Vector2(8f, 14f), 0.065f),
+            new("South Lodge", Settlements.South, new Vector2(10f, 13f), 0.065f),
+            new("Slate Hollow", new Vector2(ValleyTerrain.CaveX, ValleyTerrain.CaveMouthZ),
+                new Vector2(0f, 15f), 0f),
+            new("High Pass", new Vector2(-16f, -1745f), new Vector2(-21f, 130f), .31f),
+            new("Sea", new Vector2(216f, ValleyTerrain.Coast(216f)),
+                new Vector2(-12f, -17f), -.08f)
+        ];
         private readonly ValleyTerrain _terrain = new();
+        private readonly ValleyPlants _plants = new();
         private Walker _walker = null!;
+        private ValleyWildlife _wildlife = null!;
         private Label _location = null!;
         private Control _hud = null!;
         private CenterContainer _rest = null!;
         private ValleyMap _map = null!;
+        private bool _showHud = true;
 
         public override void _Ready()
         {
@@ -21,12 +39,13 @@ namespace Mosswater
             ground.SetShaderParameter("meadow_albedo", GD.Load<Texture2D>("res://Assets/Meadow.png"));
             ground.SetShaderParameter("slate_albedo", slate);
             stone.SetShaderParameter("slate_albedo", slate);
-            var plants = new ValleyPlants();
             var landmarks = new ValleyLandmarks();
 
             _terrain.Build(AddGroup("ValleyTerrain"), ground);
-            landmarks.Build(AddGroup("Landmarks"), _terrain, stone, plants.MakeRock(stone));
-            plants.Build(AddGroup("Vegetation"), _terrain, stone);
+            landmarks.Build(AddGroup("Landmarks"), _terrain, stone, _plants.MakeRock(stone));
+            _plants.Build(AddGroup("Vegetation"), _terrain, stone);
+            _wildlife = new ValleyWildlife(_terrain);
+            _wildlife.Build(AddGroup("Wildlife"), _plants.Perches);
 
             Vector2 spawn = ValleyTerrain.Spawn;
             _walker = new Walker
@@ -36,7 +55,20 @@ namespace Mosswater
             };
             AddChild(_walker);
             BuildHud();
-            GD.Print("Mosswater Vale initialized: 2000 x 2000 m; bridge and cave ready.");
+            GD.Print($"Mosswater Vale initialized: {ValleyTerrain.HalfSize * 2} m per side.");
+        }
+
+        public override void _ExitTree()
+        {
+            _wildlife?.Dispose();
+            // 在引擎关闭脚本绑定前，等待场景生成时临时资源的终结器退出。
+            System.GC.Collect();
+            System.GC.WaitForPendingFinalizers();
+        }
+
+        public override void _PhysicsProcess(double delta)
+        {
+            _plants.UpdateTreeCollisions(this, _walker.GlobalPosition);
         }
 
         public override void _Process(double delta)
@@ -47,16 +79,78 @@ namespace Mosswater
             }
 
             Vector3 position = _walker.GlobalPosition;
-            var caveOffset = new Vector2(ValleyTerrain.CaveX - position.X,
-                ValleyTerrain.CaveMouthZ - position.Z);
-            float distance = caveOffset.Length();
-            float caveBearing = Mathf.RadToDeg(Mathf.Atan2(caveOffset.X, -caveOffset.Y));
-            string label = distance <= 10f
-                ? "Slate Hollow"
-                : $"Slate Hollow  /  {Bearing(caveBearing)}  {distance:0} m";
+            _wildlife.Advance(_walker, (float)delta);
+            var here = new Vector2(position.X, position.Z);
+            Stop nearest = Stops[0];
+            foreach (Stop stop in Stops)
+            {
+                if (here.DistanceSquaredTo(stop.Target) < here.DistanceSquaredTo(nearest.Target))
+                {
+                    nearest = stop;
+                }
+            }
+            Vector2 offset = nearest.Target - here;
+            float distance = offset.Length();
+            string label = distance <= 18f
+                ? nearest.Name
+                : $"{nearest.Name}   {distance:0} m";
             _location.Text = $"{Bearing(_walker.Heading)}   •   {label}";
             _map.UpdatePlayer(position, _walker.Heading);
+            _hud.Visible = _showHud && !_map.Expanded;
+            _map.Visible = _map.Expanded || _showHud;
             _rest.Visible = Input.MouseMode == Input.MouseModeEnum.Visible && _hud.Visible;
+        }
+
+        public override void _Input(InputEvent inputEvent)
+        {
+            if (_map == null)
+            {
+                return;
+            }
+            if (inputEvent is InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.M })
+            {
+                _map.ToggleOverview();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (!_map.Expanded)
+            {
+                return;
+            }
+
+            // 地图独占鼠标，滚轮和拖动不会同时改变第三人称镜头。
+            if (inputEvent is InputEventKey { Pressed: true, Echo: false } key
+                && (key.PhysicalKeycode is Key.V or Key.R
+                    || key.PhysicalKeycode is >= Key.Key1 and <= Key.Key8))
+            {
+                _map.ToggleOverview();
+                return;
+            }
+            int destination = _map.HandleInput(inputEvent);
+            if (destination >= 0)
+            {
+                _map.ToggleOverview();
+                if (destination < Stops.Length)
+                {
+                    TravelTo(destination);
+                }
+                else
+                {
+                    int page = destination - Stops.Length;
+                    _wildlife.VisitPage(_walker, page);
+                    _map.SelectObservation(page);
+                }
+            }
+            GetViewport().SetInputAsHandled();
+        }
+
+        private void TravelTo(int destination)
+        {
+            Stop stop = Stops[destination];
+            _map.ClearObservation();
+            Vector2 at = stop.Target + stop.Offset;
+            float height = _terrain.Height(at.X, at.Y);
+            _walker.Travel(new Vector3(at.X, height + 0.35f, at.Y), -stop.Offset, stop.Pitch);
         }
 
         public override void _UnhandledInput(InputEvent inputEvent)
@@ -66,13 +160,24 @@ namespace Mosswater
                 return;
             }
 
+            int destination = (int)key.PhysicalKeycode - (int)Key.Key1;
+            if (destination >= 0 && destination < Stops.Length)
+            {
+                TravelTo(destination);
+                return;
+            }
+
             switch (key.PhysicalKeycode)
             {
-                case Key.F1:
-                    _hud.Visible = !_hud.Visible;
+                case Key.V:
+                    _wildlife.Visit(_walker, key.ShiftPressed ? -1 : 1);
+                    _map.SelectObservation(_wildlife.CurrentPage);
                     break;
-                case Key.M:
-                    _map.ToggleOverview();
+                case Key.R:
+                    _map.ClearObservation();
+                    break;
+                case Key.F1:
+                    _showHud = !_showHud;
                     break;
             }
         }
@@ -124,25 +229,16 @@ namespace Mosswater
             canvas.AddChild(_hud);
             _hud.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             _map = new ValleyMap();
-            _hud.AddChild(_map);
-            _map.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight);
-            _map.OffsetLeft = -252f;
-            _map.OffsetRight = -20f;
-            _map.OffsetTop = 21f;
-            _map.OffsetBottom = 291f;
-            _map.Initialize(_terrain);
+            canvas.AddChild(_map);
+            _map.Initialize(_terrain, _wildlife);
 
             var top = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             top.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopLeft);
             top.OffsetLeft = 30f;
             top.OffsetTop = 22f;
             _hud.AddChild(top);
-            var labels = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-            labels.AddThemeConstantOverride("separation", 2);
-            top.AddChild(labels);
-            labels.AddChild(MakeLabel("MOSSWATER VALE", 25, new Color("ffffeb")));
-            _location = MakeLabel("", 16, new Color("e3e9d4"));
-            labels.AddChild(_location);
+            _location = MakeLabel("", 15, new Color("f4f0da"));
+            top.AddChild(_location);
 
             var bottom = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             bottom.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft);
@@ -164,7 +260,8 @@ namespace Mosswater
             };
             bottom.AddThemeStyleboxOverride("panel", panel);
             bottom.AddChild(MakeLabel(
-                "WASD  Walk     Shift  Sprint     Space  Jump     R  Return     F1  HUD     Esc  Cursor",
+                "WASD  Move    Ctrl  Walk    Shift  Sprint    Space  Jump    Q / E  Moves    "
+                    + "C  View    V  Wildlife    M  Map    F1  HUD    Esc  Cursor",
                 14, new Color("eef1e0")));
 
             _rest = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };

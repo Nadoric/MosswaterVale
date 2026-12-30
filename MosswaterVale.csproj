@@ -4,4 +4,8 @@
         <EnableDynamicLoading>true</EnableDynamicLoading>
         <Nullable>enable</Nullable>
     </PropertyGroup>
+    <ItemGroup>
+        <EmbeddedResource Include="Assets/Mammals.bin" LogicalName="Mammals.bin" />
+        <EmbeddedResource Include="Assets/Wildlife.bin" LogicalName="Wildlife.bin" />
+    </ItemGroup>
 </Project>

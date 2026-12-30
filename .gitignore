@@ -1,3 +1,13 @@
 .godot/
 .vs/
 Build/
+bin/
+obj/
+*.log
+__pycache__/
+*.pyc
+
+# 本地备用模型与足部扫描件
+/Assets/AsianFemale/
+/Assets/JiangXiao/
+/Model/womans_foot_3d_scan*

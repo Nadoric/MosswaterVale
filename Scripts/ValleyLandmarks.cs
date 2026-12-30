@@ -11,30 +11,86 @@ namespace Mosswater
 
         public void Build(Node3D world, ValleyTerrain terrain, Material stone, Mesh boulder)
         {
-            AddCreek(world, terrain);
+            var water = new ShaderMaterial
+            {
+                Shader = GD.Load<Shader>("res://Shaders/Creek.gdshader")
+            };
+            water.SetShaderParameter("impact", Waterfall.Impact);
+            AddCreek(world, terrain, water, -ValleyTerrain.HalfSize, ValleyTerrain.FallsZ);
+            AddCreek(world, terrain, water, ValleyTerrain.FallsZ + 0.1f, ValleyTerrain.EstuaryZ);
+            AddSea(world, terrain, water);
+            Waterfall.Build(world, boulder);
+            Settlements.Build(world, stone);
             AddCreekGravel(world, terrain, boulder);
             AddBridge(world, terrain);
             AddCave(world, stone, boulder);
         }
 
-        private static void AddCreek(Node3D world, ValleyTerrain terrain)
+        private static void AddSea(Node3D world, ValleyTerrain terrain, Material water)
         {
-            const int sections = 1000;
-            const int bands = 8;
+            // 入海口与河面在同一高度相接，近岸网格沿用地表采样，远海只需少量顶点。
+            const int columns = 1282;
+            const int rows = 81;
+            var surface = new SurfaceTool();
+            surface.Begin(Mesh.PrimitiveType.Triangles);
+            for (int row = 0; row <= rows; row++)
+            {
+                float z = row == rows ? 5100f : ValleyTerrain.EstuaryZ + row * ValleyTerrain.Step;
+                for (int col = 0; col <= columns; col++)
+                {
+                    float x = (col - 1) * ValleyTerrain.Step - ValleyTerrain.HalfSize;
+                    if (col == 0 || col == columns)
+                    {
+                        x = Mathf.Sign(x) * 5100f;
+                    }
+                    float depth = ValleyTerrain.SeaLevel - terrain.Height(x, z);
+                    float ocean = Mathf.SmoothStep(ValleyTerrain.EstuaryZ, 1840f, z);
+                    surface.SetUV(new Vector2(.5f, depth));
+                    surface.SetUV2(new Vector2(ocean, ocean));
+                    surface.SetNormal(Vector3.Up);
+                    surface.AddVertex(new Vector3(x, ValleyTerrain.SeaLevel, z));
+                    if (row > 0 && col > 0)
+                    {
+                        int b = row * (columns + 1) + col - 1;
+                        int a = b - columns - 1;
+                        surface.AddIndex(a);
+                        surface.AddIndex(a + 1);
+                        surface.AddIndex(b);
+                        surface.AddIndex(a + 1);
+                        surface.AddIndex(b + 1);
+                        surface.AddIndex(b);
+                    }
+                }
+            }
+            surface.SetMaterial(water);
+            world.AddChild(new MeshInstance3D
+            {
+                Name = "SouthernSea",
+                Mesh = surface.Commit(),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+            surface.Dispose();
+        }
+
+        private static void AddCreek(
+            Node3D world, ValleyTerrain terrain, Material water, float from, float to)
+        {
+            int sections = Mathf.CeilToInt((to - from) / 1.6f);
+            const int bands = 32;
             var surface = new SurfaceTool();
             surface.Begin(Mesh.PrimitiveType.Triangles);
             for (int section = 0; section <= sections; section++)
             {
-                float z = Mathf.Lerp(-ValleyTerrain.HalfSize, ValleyTerrain.HalfSize,
-                    section / (float)sections);
+                float z = Mathf.Lerp(from, to, section / (float)sections);
                 float center = ValleyTerrain.CreekX(z);
                 float width = ValleyTerrain.CreekWidth(z) + 2.55f;
                 for (int band = 0; band <= bands; band++)
                 {
                     float side = band / (float)bands;
-                    float x = center + (2f * side - 1f) * width;
+                    float x = center - Mathf.Cos(side * Mathf.Pi) * width;
                     float depth = ValleyTerrain.WaterY(z) - terrain.Height(x, z);
                     surface.SetUV(new Vector2(side, depth));
+                    surface.SetUV2(new Vector2(ValleyTerrain.Sand(z), 0f));
                     surface.SetNormal(new Vector3(0f, 1f, 0.014f).Normalized());
                     surface.AddVertex(new Vector3(x, ValleyTerrain.WaterY(z), z));
                 }
@@ -55,7 +111,6 @@ namespace Mosswater
                 }
             }
 
-            var water = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Creek.gdshader") };
             surface.SetMaterial(water);
             world.AddChild(new MeshInstance3D
             {
@@ -67,7 +122,7 @@ namespace Mosswater
 
         private void AddCreekGravel(Node3D world, ValleyTerrain terrain, Mesh rock)
         {
-            const int stretches = 32;
+            const int stretches = 64;
             const int pebblesPerStretch = 161;
             float stretchLength = 2f * ValleyTerrain.HalfSize / stretches;
             var pebbleRandom = new RandomNumberGenerator { Seed = 817928u };
@@ -300,7 +355,7 @@ namespace Mosswater
             });
         }
 
-        private static void AddLantern(Node3D parent, Vector3 at)
+        internal static void AddLantern(Node3D parent, Vector3 at)
         {
             Color amber = new("f6ad5f");
             var material = new StandardMaterial3D
@@ -324,25 +379,28 @@ namespace Mosswater
             });
         }
 
-        private static void AddSolidBox(Node3D parent, Vector3 center, Vector3 size)
+        internal static void AddSolidBox(Node3D parent, Vector3 center, Vector3 size)
         {
             var solid = new StaticBody3D { Position = center };
             solid.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
             parent.AddChild(solid);
         }
 
-        private static void AddBox(MeshBuilder mesh, Vector3 center, Vector3 size, Color color)
+        internal static void AddBox(
+            MeshBuilder mesh, Vector3 center, Vector3 size, Color color, float tilt = 0f)
         {
-            Vector3 min = center - size * 0.5f;
-            Vector3 max = center + size * 0.5f;
-            var a = new Vector3(min.X, min.Y, min.Z);
-            var b = new Vector3(max.X, min.Y, min.Z);
-            var c = new Vector3(max.X, min.Y, max.Z);
-            var d = new Vector3(min.X, min.Y, max.Z);
-            var e = new Vector3(min.X, max.Y, min.Z);
-            var f = new Vector3(max.X, max.Y, min.Z);
-            var g = new Vector3(max.X, max.Y, max.Z);
-            var h = new Vector3(min.X, max.Y, max.Z);
+            var rotation = new Basis(Vector3.Back, tilt);
+            Vector3 x = rotation.X * size.X * 0.5f;
+            Vector3 y = rotation.Y * size.Y * 0.5f;
+            Vector3 z = rotation.Z * size.Z * 0.5f;
+            Vector3 a = center - x - y - z;
+            Vector3 b = center + x - y - z;
+            Vector3 c = center + x - y + z;
+            Vector3 d = center - x - y + z;
+            Vector3 e = center - x + y - z;
+            Vector3 f = center + x + y - z;
+            Vector3 g = center + x + y + z;
+            Vector3 h = center - x + y + z;
 
             mesh.Quad(a, b, f, e, color.Darkened(0.10f), Vector3.Forward);
             mesh.Quad(c, d, h, g, color.Darkened(0.10f), Vector3.Back);

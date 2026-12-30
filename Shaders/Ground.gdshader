@@ -57,5 +57,18 @@ void fragment()
     vec3 cave_floor = mix(vec3(0.11, 0.10, 0.085), sediment * vec3(0.84, 0.77, 0.64),
         0.55 + grain * 0.35);
     ALBEDO = mix(ALBEDO, cave_floor, smoothstep(0.06, 0.88, COLOR.b));
-    ROUGHNESS = 0.94;
+    float shore = smoothstep(0.07, 0.96, COLOR.a + 0.24 * (patch - 0.5));
+    float ripples = sin(ground.x * 14.0 + sin(ground.y * 2.2) + patch * 5.7);
+    float flecks = mix(terrain_noise(ground * 57.0), 0.5,
+        smoothstep(2.5, 11.0, length(VERTEX)));
+    vec3 sand = mix(vec3(0.37, 0.275, 0.17), vec3(0.76, 0.67, 0.49),
+        0.27 * macro + 0.32 * patch + 0.24 * grain + 0.17 * flecks);
+    sand *= 1.0 + detail_fade * (0.025 * ripples + 0.09 * (grit - 0.5));
+    float damp = smoothstep(0.015, 0.79, COLOR.r + (patch - 0.5) * 0.21);
+    ALBEDO = mix(ALBEDO, sand * (1.0 - damp * 0.48), shore);
+    float altitude = world_position.y + 56.0 * (macro - .5) + 24.0 * (grain - .5);
+    ALBEDO = mix(ALBEDO, stone * vec3(.81,.86,.96),smoothstep(300.0,425.0,altitude));
+    float snow = smoothstep(410.0,550.0,altitude) * (1.0 - smoothstep(.14,.53,slope));
+    ALBEDO = mix(ALBEDO,vec3(.86,.91,.96) * (.81 + .19 * patch),snow);
+    ROUGHNESS = 0.94 - shore * damp * 0.56;
 }
